@@ -1,89 +1,96 @@
-const APEX = "taipei-rush" + ".app";
-const HOST = "www." + APEX;
-const ORIGIN = "https://" + HOST;
+const TARGET_HOST = "www" + ".youtube.com";
+const TARGET_ORIGIN = "https://" + TARGET_HOST;
 
-const BINARY_EXT =
-  /\.(?:png|jpe?g|webp|gif|svg|ico|glb|gltf|bin|wasm|mp3|wav|ogg|woff2?|ttf)$/i;
+const STRIP_HEADERS = [
+  "content-security-policy",
+  "content-security-policy-report-only",
+  "x-frame-options",
+  "content-encoding",
+  "content-length",
+  "transfer-encoding",
+];
 
-function rewriteUrls(text, pubOrigin, pubHost) {
-  return text
-    .replaceAll("https://" + HOST, pubOrigin)
-    .replaceAll("https://" + APEX, pubOrigin)
-    .replaceAll("http://" + HOST, pubOrigin)
-    .replaceAll("http://" + APEX, pubOrigin)
-    .replaceAll("//" + HOST, "//" + pubHost)
-    .replaceAll("//" + APEX, "//" + pubHost);
+const STATIC_EXT_RE = /\.(css|js|mjs|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav)$/i;
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export default async (req) => {
-  try {
-    const incoming = new URL(req.url);
-    const pubHost = req.headers.get("x-forwarded-host") || incoming.host;
-    const pubOrigin = `https://${pubHost}`;
-    const upstreamUrl = new URL(incoming.pathname + incoming.search, ORIGIN);
-    const isBinary = BINARY_EXT.test(upstreamUrl.pathname);
+const HOST_RE = new RegExp("(https?:)?//" + escapeRegex(TARGET_HOST), "gi");
 
-    const headers = new Headers();
-    req.headers.forEach((v, k) => {
-      const lower = k.toLowerCase();
-      if (lower === "host" || lower === "connection" || lower === "content-length") return;
-      if (!isBinary && lower === "accept-encoding") return;
-      headers.set(k, v);
-    });
-    headers.set("host", HOST);
-    headers.set("origin", ORIGIN);
-    headers.set("referer", `${ORIGIN}/`);
+function rewriteText(text, proxyOrigin) {
+  return text.replace(HOST_RE, proxyOrigin);
+}
 
-    const hasBody = req.method !== "GET" && req.method !== "HEAD";
-    const upstream = await fetch(upstreamUrl, {
-      method: req.method,
-      headers,
-      body: hasBody ? req.body : undefined,
-      redirect: "follow",
-    });
+export default async function handler(request) {
+  const url = new URL(request.url);
+  const proxyOrigin = url.origin;
+  const targetUrl = new URL(url.pathname + url.search, TARGET_ORIGIN);
 
-    const outHeaders = new Headers();
-    upstream.headers.forEach((v, k) => {
-      const lower = k.toLowerCase();
-      if (
-        lower === "content-encoding" ||
-        lower === "content-length" ||
-        lower === "transfer-encoding" ||
-        lower === "content-security-policy" ||
-        lower === "content-security-policy-report-only" ||
-        lower === "x-frame-options"
-      ) {
-        return;
-      }
-      if (lower === "location" || lower === "refresh") {
-        outHeaders.set(k, rewriteUrls(v, pubOrigin, pubHost));
-        return;
-      }
-      if (lower === "set-cookie") {
-        outHeaders.append(k, v.replace(/;\s*domain=[^;]+/gi, ""));
-        return;
-      }
-      outHeaders.set(k, v);
-    });
+  const reqHeaders = new Headers(request.headers);
+  reqHeaders.set("host", TARGET_HOST);
+  reqHeaders.delete("accept-encoding");
 
-    if (isBinary && upstream.status === 200) {
-      outHeaders.set("cache-control", "public, max-age=604800, immutable");
-    }
+  const init = {
+    method: request.method,
+    headers: reqHeaders,
+    redirect: "manual",
+  };
 
-    const ct = upstream.headers.get("content-type") || "";
-    if (!isBinary && ct.includes("text/html")) {
-      const html = await upstream.text();
-      return new Response(rewriteUrls(html, pubOrigin, pubHost), {
-        status: upstream.status,
-        headers: outHeaders,
-      });
-    }
-
-    return new Response(upstream.body, {
-      status: upstream.status,
-      headers: outHeaders,
-    });
-  } catch (err) {
-    return new Response(`Proxy error: ${err.message}`, { status: 502 });
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    init.body = request.body;
   }
-};
+
+  const upstreamRes = await fetch(targetUrl.toString(), init);
+  const resHeaders = new Headers(upstreamRes.headers);
+
+  for (const h of STRIP_HEADERS) {
+    resHeaders.delete(h);
+  }
+
+  const location = resHeaders.get("location");
+  if (location) {
+    resHeaders.set("location", rewriteText(location, proxyOrigin));
+  }
+
+  const refresh = resHeaders.get("refresh");
+  if (refresh) {
+    resHeaders.set("refresh", rewriteText(refresh, proxyOrigin));
+  }
+
+  const setCookies = upstreamRes.headers.getSetCookie
+    ? upstreamRes.headers.getSetCookie()
+    : [];
+  if (setCookies.length > 0) {
+    resHeaders.delete("set-cookie");
+    for (const cookie of setCookies) {
+      resHeaders.append(
+        "set-cookie",
+        cookie.replace(/;\s*domain=[^;]*/gi, "")
+      );
+    }
+  }
+
+  const contentType = resHeaders.get("content-type") || "";
+  const isHtml = contentType.toLowerCase().includes("text/html");
+
+  if (upstreamRes.status === 200 && STATIC_EXT_RE.test(url.pathname)) {
+    resHeaders.set("cache-control", "public, max-age=604800, immutable");
+  }
+
+  if (isHtml) {
+    const body = await upstreamRes.text();
+    const rewritten = rewriteText(body, proxyOrigin);
+    return new Response(rewritten, {
+      status: upstreamRes.status,
+      statusText: upstreamRes.statusText,
+      headers: resHeaders,
+    });
+  }
+
+  return new Response(upstreamRes.body, {
+    status: upstreamRes.status,
+    statusText: upstreamRes.statusText,
+    headers: resHeaders,
+  });
+}
