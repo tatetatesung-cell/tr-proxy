@@ -58,7 +58,7 @@ const server = http.createServer(async (req, res) => {
       headers,
       body: hasBody ? Readable.toWeb(req) : undefined,
       duplex: hasBody ? "half" : undefined,
-      redirect: "manual",
+      redirect: "follow",
     });
 
     const outHeaders = {};
