@@ -1,8 +1,12 @@
 {
   "rewrites": [
     {
-      "source": "/:path*",
-      "destination": "https://taipei-rush.app*"
+      "source": "/((?!$).*)",
+      "destination": "https://taipei-rush.app"
+    },
+    {
+      "source": "/",
+      "destination": "https://taipei-rush.app"
     }
   ]
 }
