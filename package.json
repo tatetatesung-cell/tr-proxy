@@ -1,0 +1,7 @@
+{
+  "name": "tr-proxy",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
