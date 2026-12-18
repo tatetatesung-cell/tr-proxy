@@ -8,6 +8,7 @@ const PORT = Number(process.env.PORT || 3000);
 
 const STATIC_EXT =
   /\.(?:png|jpe?g|webp|gif|svg|ico|glb|gltf|bin|wasm|mp3|wav|ogg|woff2?|ttf)$/i;
+const CACHE_SCRIPT_EXT = /\.(?:js|mjs|css)$/i;
 
 const SKIP_REQ = new Set(["host", "connection", "content-length"]);
 const SKIP_RES = new Set([
@@ -80,7 +81,10 @@ const server = http.createServer(async (req, res) => {
       outHeaders[k] = v;
     });
 
-    if (isBinary && upstream.status === 200) {
+    if (
+      upstream.status === 200 &&
+      (isBinary || CACHE_SCRIPT_EXT.test(upstreamUrl.pathname))
+    ) {
       outHeaders["cache-control"] = "public, max-age=604800, immutable";
     }
 
