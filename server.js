@@ -1,8 +1,9 @@
 import http from "node:http";
 import { Readable } from "node:stream";
 
-const TARGET = "https://taipei-rush.app";
-const TARGET_HOST = "www.taipei-rush.app";
+const APEX_HOST = "taipei-rush" + ".app";
+const TARGET_HOST = "www." + APEX_HOST;
+const TARGET = "https://" + TARGET_HOST;
 const PORT = Number(process.env.PORT || 3000);
 
 const STATIC_EXT =
@@ -21,14 +22,14 @@ const SKIP_RES = new Set([
 
 function rewriteUrls(text, publicOrigin, publicHost) {
   return text
-    .replaceAll("https://taipei-rush.app", publicOrigin)
-    .replaceAll("https://taipei-rush.app", publicOrigin)
-    .replaceAll("http://taipei-rush.app", publicOrigin)
-    .replaceAll("http://taipei-rush.app", publicOrigin)
-    .replaceAll("https://taipei-rush.app", `//${publicHost}`)
-    .replaceAll("//taipei-rush.app", `//${publicHost}`)
-    .replaceAll("www.taipei-rush.app", publicHost)
-    .replaceAll("taipei-rush.app", publicHost);
+    .replaceAll("https://" + TARGET_HOST, publicOrigin)
+    .replaceAll("https://" + APEX_HOST, publicOrigin)
+    .replaceAll("http://" + TARGET_HOST, publicOrigin)
+    .replaceAll("http://" + APEX_HOST, publicOrigin)
+    .replaceAll("//" + TARGET_HOST, "//" + publicHost)
+    .replaceAll("//" + APEX_HOST, "//" + publicHost)
+    .replaceAll(TARGET_HOST, publicHost)
+    .replaceAll(APEX_HOST, publicHost);
 }
 
 const server = http.createServer(async (req, res) => {
