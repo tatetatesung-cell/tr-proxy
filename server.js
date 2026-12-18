@@ -6,7 +6,7 @@ const TARGET_HOST = "www.taipei-rush.app";
 const PORT = Number(process.env.PORT || 3000);
 
 const STATIC_EXT =
-  /\.(?:js|mjs|css|png|jpe?g|webp|gif|svg|ico|glb|gltf|bin|wasm|mp3|wav|ogg|woff2?|ttf)$/i;
+  /\.(?:png|jpe?g|webp|gif|svg|ico|glb|gltf|bin|wasm|mp3|wav|ogg|woff2?|ttf)$/i;
 
 const SKIP_REQ = new Set(["host", "connection", "content-length"]);
 const SKIP_RES = new Set([
@@ -19,6 +19,18 @@ const SKIP_RES = new Set([
   "x-frame-options",
 ]);
 
+function rewriteUrls(text, publicOrigin, publicHost) {
+  return text
+    .replaceAll("https://taipei-rush.app", publicOrigin)
+    .replaceAll("https://taipei-rush.app", publicOrigin)
+    .replaceAll("http://taipei-rush.app", publicOrigin)
+    .replaceAll("http://taipei-rush.app", publicOrigin)
+    .replaceAll("https://taipei-rush.app", `//${publicHost}`)
+    .replaceAll("//taipei-rush.app", `//${publicHost}`)
+    .replaceAll("www.taipei-rush.app", publicHost)
+    .replaceAll("taipei-rush.app", publicHost);
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const reqPath = req.url || "/";
@@ -26,13 +38,13 @@ const server = http.createServer(async (req, res) => {
     const publicHost = req.headers["x-forwarded-host"] || req.headers.host;
     const publicOrigin = `${proto}://${publicHost}`;
     const upstreamUrl = new URL(reqPath, TARGET);
-    const isHtml = !STATIC_EXT.test(upstreamUrl.pathname);
+    const isBinary = STATIC_EXT.test(upstreamUrl.pathname);
 
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) {
       const lower = k.toLowerCase();
       if (!v || SKIP_REQ.has(lower)) continue;
-      if (isHtml && lower === "accept-encoding") continue;
+      if (!isBinary && lower === "accept-encoding") continue;
       headers.set(k, Array.isArray(v) ? v.join(", ") : v);
     }
     headers.set("host", TARGET_HOST);
@@ -52,27 +64,36 @@ const server = http.createServer(async (req, res) => {
     upstream.headers.forEach((v, k) => {
       const lower = k.toLowerCase();
       if (SKIP_RES.has(lower)) return;
-      if (lower === "location") {
-        outHeaders[k] = v
-          .replaceAll("https://taipei-rush.app", publicOrigin)
-          .replaceAll("https://taipei-rush.app", publicOrigin);
+      if (isBinary && lower === "content-encoding") {
+        outHeaders[k] = v;
+        return;
+      }
+      if (lower === "location" || lower === "refresh") {
+        outHeaders[k] = rewriteUrls(v, publicOrigin, publicHost);
+        return;
+      }
+      if (lower === "set-cookie") {
+        outHeaders[k] = v.replace(/;\s*domain=[^;]+/gi, "");
         return;
       }
       outHeaders[k] = v;
     });
 
-    if (STATIC_EXT.test(upstreamUrl.pathname) && upstream.status === 200) {
+    if (isBinary && upstream.status === 200) {
       outHeaders["cache-control"] = "public, max-age=604800, immutable";
     }
 
     const contentType = upstream.headers.get("content-type") || "";
-    if (contentType.includes("text/html")) {
-      const html = (await upstream.text())
-        .replaceAll("https://taipei-rush.app", publicOrigin)
-        .replaceAll("https://taipei-rush.app", publicOrigin)
-        .replaceAll("https://taipei-rush.app", `//${publicHost}`);
+    const shouldRewrite =
+      !isBinary &&
+      (contentType.includes("text/html") ||
+        contentType.includes("javascript") ||
+        contentType.includes("application/json"));
+
+    if (shouldRewrite) {
+      const text = await upstream.text();
       res.writeHead(upstream.status, outHeaders);
-      res.end(html);
+      res.end(rewriteUrls(text, publicOrigin, publicHost));
       return;
     }
 
