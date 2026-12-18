@@ -5,14 +5,14 @@ const ORIGIN = "https://" + HOST;
 const BINARY_EXT =
   /\.(?:png|jpe?g|webp|gif|svg|ico|glb|gltf|bin|wasm|mp3|wav|ogg|woff2?|ttf)$/i;
 
-function rewrite(text, pubOrigin, pubHost) {
+function rewriteUrls(text, pubOrigin, pubHost) {
   return text
     .replaceAll("https://" + HOST, pubOrigin)
     .replaceAll("https://" + APEX, pubOrigin)
+    .replaceAll("http://" + HOST, pubOrigin)
+    .replaceAll("http://" + APEX, pubOrigin)
     .replaceAll("//" + HOST, "//" + pubHost)
-    .replaceAll("//" + APEX, "//" + pubHost)
-    .replaceAll(HOST, pubHost)
-    .replaceAll(APEX, pubHost);
+    .replaceAll("//" + APEX, "//" + pubHost);
 }
 
 export default async function handler(req, res) {
@@ -46,8 +46,13 @@ export default async function handler(req, res) {
         lower === "content-length" ||
         lower === "transfer-encoding" ||
         lower === "content-security-policy" ||
+        lower === "content-security-policy-report-only" ||
         lower === "x-frame-options"
       ) {
+        return;
+      }
+      if (lower === "location" || lower === "refresh") {
+        res.setHeader(k, rewriteUrls(v, pubOrigin, pubHost));
         return;
       }
       if (lower === "set-cookie") {
@@ -62,9 +67,9 @@ export default async function handler(req, res) {
     }
 
     const ct = upstream.headers.get("content-type") || "";
-    if (!isBinary && (ct.includes("html") || ct.includes("javascript") || ct.includes("json"))) {
-      const text = await upstream.text();
-      res.status(upstream.status).send(rewrite(text, pubOrigin, pubHost));
+    if (!isBinary && ct.includes("text/html")) {
+      const html = await upstream.text();
+      res.status(upstream.status).send(rewriteUrls(html, pubOrigin, pubHost));
       return;
     }
 
